@@ -395,8 +395,9 @@
             let extractedInfo = {};
             
             // 从对话详情中提取关键信息
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(details, 'text/html');
+            const template = document.createElement('template');
+            template.innerHTML = details;
+            const doc = template.content;
             const userMessages = doc.querySelectorAll('div strong:first-child');
             
             userMessages.forEach(msg => {
@@ -452,27 +453,13 @@
                 { role: "user", content: userProfile }
             ];
             
-            const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
+            const localAI = location.protocol === 'http:' && location.hostname === '127.0.0.1';
+            const response = localAI ? await fetch('./api/chat', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json', 
-                    'Authorization': 'Bearer sk-37ae9c5a66764abca05c91e142157daa'
-                }, 
-                body: JSON.stringify({
-                    model: 'deepseek-chat', 
-                    messages: messages, 
-                    temperature: 0.7, 
-                    max_tokens: 1000
-                })
-            });
-            
-            if (!response.ok) {
-                throw new Error(`API请求失败: ${response.status}`);
-            }
-            
-            const apiResult = await response.json();
-            
-            // 解析API响应
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(messages)
+            }) : null;
+            const result = response?.ok ? await response.json() : null;
             let aiSummary = "根据分析，建议您重点关注与您感兴趣专业相关的院校和升学途径，同时了解相关的证书考试要求。";
             let aiRecommendations = [
                 "1. 深入了解" + (finalInterestMajor || "您感兴趣的专业") + "的课程设置和就业前景",
@@ -489,15 +476,12 @@
                 "5. 定期与升学顾问沟通，获取最新的升学政策信息"
             ];
             
-            // 从API响应中提取信息（如果存在）
-            if (apiResult.choices && apiResult.choices.length > 0) {
-                const content = apiResult.choices[0].message.content;
-                // 这里可以根据API返回的格式解析内容
-                // 为简化示例，我们直接使用返回的内容作为总结
-                aiSummary = content;
-                // 推荐和下一步行动可以根据实际API响应格式进行解析
+            if (result?.content) {
+                aiSummary = result.content;
+            } else {
+                aiSummary = '当前未连接 AI 服务，以下为通用建议。' + aiSummary;
             }
-            
+
             // 显示AI总结
             document.getElementById('ai-summary-text').textContent = aiSummary;
             
@@ -506,12 +490,7 @@
             recommendationsContainer.innerHTML = '';
             aiRecommendations.forEach(rec => {
                 const p = document.createElement('p');
-                // 如果是包含HTML标签的推荐（如加粗文本），使用innerHTML
-                if (rec.includes("<strong>")) {
-                    p.innerHTML = rec;
-                } else {
-                    p.textContent = rec;
-                }
+                p.textContent = rec;
                 p.style.marginBottom = '10px';
                 recommendationsContainer.appendChild(p);
             });
@@ -552,23 +531,17 @@
             if (params.details) {
                 const detailsContainer = document.getElementById('details');
                 
-                // 为了安全起见，应该使用DOMPurify或其他库来防止XSS攻击
-                // 这里提供一个简单的处理方式
-                try {
-                    // 创建一个临时div来处理HTML内容
-                    const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = params.details;
-                    
-                    // 清理潜在的危险元素（简单处理）
-                    const dangerousElements = tempDiv.querySelectorAll('script, iframe, object, embed');
-                    dangerousElements.forEach(el => el.remove());
-                    
-                    detailsContainer.innerHTML = tempDiv.innerHTML;
-                } catch (e) {
-                    // 如果处理失败，以纯文本形式显示
-                    detailsContainer.textContent = params.details;
+                // 旧报告中含 HTML。只读取文字，不将标签或属性复制到页面。
+                const template = document.createElement('template');
+                template.innerHTML = params.details;
+                detailsContainer.replaceChildren();
+                for (const item of template.content.childNodes) {
+                    const row = document.createElement('div');
+                    row.style.marginBottom = '15px';
+                    row.textContent = item.textContent;
+                    detailsContainer.appendChild(row);
                 }
-                
+
                 // 生成AI总结和推荐
                 generateAISummaryAndRecommendations(params.details);
             }

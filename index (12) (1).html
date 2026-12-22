@@ -568,6 +568,9 @@
             
             // 添加消息到聊天界面
             function addMessageToChat(message, isUser) {
+                const escaped = document.createElement('span');
+                escaped.textContent = message;
+                message = escaped.innerHTML;
                 const messageDiv = document.createElement('div');
                 messageDiv.className = 'flex items-start space-x-3';
                 
@@ -600,7 +603,7 @@
                 // 保存到对话历史
                 conversationHistory.push({
                     role: isUser ? 'user' : 'assistant',
-                    content: message
+                    content: escaped.textContent
                 });
             }
             
@@ -634,7 +637,6 @@
                 }
             }
             
-            // 添加询问计数器
             let userQuestionCount = 0;
             
             // 调用DeepSeek API获取回复
@@ -658,35 +660,22 @@
                             role: "system",
                             content: systemPrompt
                         },
-                        ...conversationHistory,
-                        {
-                            role: "user",
-                            content: userMessage
-                        }
+                        ...conversationHistory
                     ];
                     
                     // 构建API请求
-                    const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
+                    const localAI = location.protocol === 'http:' && location.hostname === '127.0.0.1';
+                    const response = localAI ? await fetch('./api/chat', {
                         method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': 'Bearer sk-37ae9c5a66764abca05c91e142157daa'
-                        },
-                        body: JSON.stringify({
-                            model: 'deepseek-chat',
-                            messages: messages,
-                            temperature: 0.7,
-                            max_tokens: 1000
-                        })
-                    });
-                    
-                    if (!response.ok) {
-                        throw new Error(`API请求失败: ${response.status}`);
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(messages)
+                    }) : null;
+                    if (!response || response.status === 503) {
+                        removeTypingIndicator();
+                        return 'AI 咨询需启动本地服务并配置密钥，详见项目 README。您仍可浏览升学资料。';
                     }
-                    
-                    const data = await response.json();
-                    const aiResponse = data.choices[0].message.content;
-                    
+                    if (!response.ok) throw new Error('AI 服务暂时不可用');
+                    const { content: aiResponse } = await response.json();
                     // 移除"正在思考"动画
                     removeTypingIndicator();
                     
@@ -795,16 +784,12 @@ generatePdfBtn.addEventListener('click', function() {
     
     // 生成详细咨询记录
     let detailsHTML = '';
-    conversationHistory.forEach((msg, index) => {
-        if (msg.role === 'user') {
-            detailsHTML += `<div style="margin-bottom: 15px;"><strong>学生：</strong>${msg.content}</div>`;
-        } else {
-            // 移除AI回复中的HTML标签以获得纯文本
-            const tempDiv = document.createElement('div');
-            tempDiv.innerHTML = formatAIResponse(msg.content);
-            const plainText = tempDiv.textContent || tempDiv.innerText || '';
-            detailsHTML += `<div style="margin-bottom: 15px;"><strong>顾问：</strong>${plainText}</div>`;
-        }
+    conversationHistory.forEach(msg => {
+        const line = document.createElement('div');
+        const label = document.createElement('strong');
+        label.textContent = msg.role === 'user' ? '学生：' : '顾问：';
+        line.append(label, msg.content);
+        detailsHTML += line.outerHTML;
     });
     
     // 构建URL参数
