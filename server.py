@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
+MAX_PROVIDER_BYTES = 1024 * 1024
 PAGES = {p.name: p for p in ROOT.iterdir()
          if p.suffix in (".html", ".png") and p.is_file() and not p.is_symlink()}
 
@@ -24,7 +25,11 @@ def complete(messages, key):
         response = connection.getresponse()
         if response.status != 200:
             raise ValueError("Provider request failed")
-        return json.load(response)["choices"][0]["message"]["content"]
+        # Bound memory even when a proxy omits Content-Length or sends a chunked body.
+        body = response.read(MAX_PROVIDER_BYTES + 1)
+        if len(body) > MAX_PROVIDER_BYTES:
+            raise ValueError("Provider response too large")
+        return json.loads(body)["choices"][0]["message"]["content"]
     finally:
         connection.close()
 
@@ -79,7 +84,8 @@ class Handler(BaseHTTPRequestHandler):
             content = complete(messages, key)
             if not isinstance(content, str):
                 raise ValueError
-        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, IndexError):
+        except (OSError, http.client.HTTPException, ValueError, TypeError,
+                KeyError, IndexError, RecursionError):
             return self.reply(502)
         self.reply(200, json.dumps({"content": content}).encode())
 

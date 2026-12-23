@@ -5,7 +5,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from server import Handler, ThreadingHTTPServer
+from server import MAX_PROVIDER_BYTES, Handler, ThreadingHTTPServer
 
 
 class LocalServerTests(unittest.TestCase):
@@ -40,6 +40,34 @@ class LocalServerTests(unittest.TestCase):
         status, data = self.request(body=json.dumps(messages))
         self.assertEqual((status, json.loads(data)), (200, {"content": "answer"}))
         complete.assert_called_once_with(messages, "dummy")
+
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "dummy"})
+    @patch("server.http.client.HTTPSConnection")
+    def test_provider_body_is_bounded_and_connection_always_closed(self, https):
+        connection = https.return_value
+        response = connection.getresponse.return_value
+        response.status = 200
+        request = json.dumps([{"role": "user", "content": "question"}])
+        valid = json.dumps({"choices": [{"message": {"content": "答案"}}]}).encode()
+        for data, expected in [
+            (valid, 200),
+            (valid.ljust(MAX_PROVIDER_BYTES, b" "), 200),
+            (valid.ljust(MAX_PROVIDER_BYTES + 1, b" "), 502),
+            (b"[" * 4000 + b"]" * 4000, 502),
+            (b'{"choices": []}', 502),
+            (b"invalid JSON", 502),
+        ]:
+            with self.subTest(length=len(data)):
+                connection.reset_mock()
+                response.read.return_value = data
+                status, body = self.request(body=request)
+                self.assertEqual(status, expected)
+                if expected == 200:
+                    self.assertEqual(json.loads(body), {"content": "答案"})
+                else:
+                    self.assertEqual(body, b"")
+                response.read.assert_called_once_with(MAX_PROVIDER_BYTES + 1)
+                connection.close.assert_called_once_with()
 
     def test_serves_pages_only(self):
         self.assertEqual(self.request("/server.py")[0], 404)
